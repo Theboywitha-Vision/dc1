@@ -1,0 +1,1796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Disciple Club — Premium South African apparel capsule collection. High-contrast design blueprints, structural tees, and signature pieces.">
+    <title>Disciple Club — Signature Collection</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React and ReactDOM CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <!-- Babel for JSX compilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Google Fonts: Space Grotesk (sans-serif) & Space Mono (monospace) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700;900&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            overflow-x: hidden;
+            user-select: none;
+            cursor: default;
+        }
+        .mono {
+            font-family: 'Space Mono', monospace;
+        }
+        /* Custom scrollbar to match minimalist design */
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        /*
+         * FIX #1 — Scrollbar thumb pseudo-element selector typo.
+         * ROOT CAUSE: Original had "::webkit-" (missing leading dash).
+         * The correct vendor-prefix pseudo-element is "::-webkit-scrollbar-thumb".
+         * Browser engines never matched the broken selector, leaving scrollbar thumbs
+         * completely unstyled across all three themes.
+         */
+        .theme-light ::-webkit-scrollbar-thumb {
+            background: rgba(0, 0, 0, 0.2);
+        }
+        .theme-dark ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        .theme-orange ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.4);
+        }
+        /* Smooth scale transitions */
+        .transition-all-custom {
+            transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        /* Product image loading skeleton */
+        .img-loading {
+            background: linear-gradient(90deg, rgba(0,0,0,0.04) 25%, rgba(0,0,0,0.08) 50%, rgba(0,0,0,0.04) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+        }
+        @keyframes shimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+    </style>
+</head>
+<body class="transition-colors duration-500">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useCallback } = React;
+
+        /*
+         * FIX #12 — Processing steps extracted to a single shared constant.
+         * ROOT CAUSE: Steps array was defined twice in two separate scopes —
+         * once inside handleSubmitCheckout (for interval logic) and once inline
+         * inside the JSX modal. If either copy was edited, they'd silently diverge,
+         * causing the modal to show the wrong message or an undefined step.
+         */
+        const PROCESSING_STEPS = [
+            "COMPILING SHIPPING LOGISTICS METRICS...",
+            "VERIFYING LOCAL SCRIPT INTEGRITY...",
+            "COMMITTING TO SECURE SOUTH AFRICAN GATEWAY...",
+            "PARSING TRANSACTIONS FOR RAND COMPLIANCE...",
+            "FINALIZING BLOCKCHAIN SPECIMEN DISPATCH PROTOCOL..."
+        ];
+
+        /*
+         * ========================================================================
+         * IMAGE UTILITY SYSTEM
+         * ========================================================================
+         * Centralized image handling that supports:
+         *   - Absolute HTTPS URLs     (https://cdn.example.com/image.jpg)
+         *   - Localhost URLs          (http://localhost:3000/images/product.jpg)
+         *   - Absolute local paths    (/images/product.jpg)
+         *   - Relative paths          (./images/product.jpg, images/product.jpg)
+         *   - Data URLs               (data:image/svg+xml;base64,...)
+         *   - Empty / null / undefined → triggers placeholder
+         *
+         * FIX #9 / FIX #10 — Replaced placehold.co CDN dependency with an
+         * inline SVG data URL that works 100% offline and never triggers a
+         * secondary network request that could re-fire the onerror handler.
+         */
+
+        /**
+         * Normalises any image source string to a safe, browser-resolvable URL.
+         * Returns null if the source is empty/invalid so callers can substitute
+         * the placeholder immediately rather than attempting a doomed request.
+         *
+         * @param {string|null|undefined} src
+         * @returns {string|null}
+         */
+        const normalizeImageUrl = (src) => {
+            if (!src || typeof src !== 'string') return null;
+            const trimmed = src.trim();
+            if (!trimmed) return null;
+
+            // Already a data URL — pass through as-is
+            if (trimmed.startsWith('data:')) return trimmed;
+
+            // Absolute URL with protocol — pass through as-is
+            // Covers https://, http://, // (protocol-relative)
+            if (/^(https?:)?\/\//i.test(trimmed)) return trimmed;
+
+            // Absolute path starting with / (e.g. /images/product.jpg)
+            // Works for any server, including localhost. Browser resolves it
+            // relative to the current origin.
+            if (trimmed.startsWith('/')) return trimmed;
+
+            // Relative path (e.g. ./images/product.jpg or images/product.jpg)
+            // Return as-is; browser resolves relative to the HTML file location.
+            return trimmed;
+        };
+
+        /**
+         * Generates a self-contained inline SVG data URL placeholder.
+         * No network request, no external CDN, works fully offline.
+         * Encodes the product title as readable text within the placeholder frame.
+         *
+         * @param {string} title - Product title shown inside the placeholder
+         * @returns {string} - data: URL safe to assign to img.src
+         */
+        const createPlaceholder = (title) => {
+            const safeTitle = (title || 'DC').replace(/[<>&"]/g, c =>
+                ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])
+            );
+            const displayTitle = safeTitle.length > 22 ? safeTitle.substring(0, 22) + '…' : safeTitle;
+
+            const svg = [
+                '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">',
+                  '<rect width="600" height="600" fill="#F5F5F3"/>',
+                  '<rect x="30" y="30" width="540" height="540" fill="none" stroke="#FF4F00" stroke-width="1.5" stroke-dasharray="10 5" opacity="0.5"/>',
+                  '<line x1="30" y1="30" x2="570" y2="570" stroke="#FF4F00" stroke-width="0.5" opacity="0.15"/>',
+                  '<line x1="570" y1="30" x2="30" y2="570" stroke="#FF4F00" stroke-width="0.5" opacity="0.15"/>',
+                  '<circle cx="300" cy="300" r="60" fill="none" stroke="#FF4F00" stroke-width="1" stroke-dasharray="4 4" opacity="0.4"/>',
+                  '<text x="300" y="275" font-family="monospace" font-size="28" font-weight="bold" fill="#FF4F00" text-anchor="middle" opacity="0.9">DC\u00AE</text>',
+                  '<text x="300" y="315" font-family="monospace" font-size="13" fill="#1C1C1C" text-anchor="middle" opacity="0.55">' + displayTitle + '</text>',
+                  '<text x="300" y="338" font-family="monospace" font-size="9" fill="#1C1C1C" text-anchor="middle" opacity="0.35" letter-spacing="2">NO IMAGE AVAILABLE</text>',
+                  '<text x="34" y="22" font-family="monospace" font-size="8" fill="#FF4F00" opacity="0.4">DISCIPLE_CLUB // PLACEHOLDER</text>',
+                '</svg>'
+            ].join('');
+
+            return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        };
+
+        /**
+         * img onError handler. Sets onerror to null first to prevent infinite
+         * retry loops (critical when the fallback itself might also fail),
+         * then replaces the broken src with a self-contained SVG placeholder.
+         *
+         * @param {React.SyntheticEvent} event - The img error event
+         * @param {string} title - Product title for the placeholder label
+         */
+        const handleImageError = (event, title) => {
+            const img = event.target;
+            // Guard: prevent infinite error loop if placeholder itself somehow fails
+            img.onerror = null;
+            img.src = createPlaceholder(title);
+            // Ensure the placeholder image fills the container properly
+            img.style.objectFit = 'contain';
+            img.style.padding = '8px';
+        };
+
+        // ========================================================================
+        // Custom Lucide wrapper for CDN environment
+        // ========================================================================
+        const Icon = ({ name, className = "w-4 h-4", strokeWidth = 1.5 }) => {
+            useEffect(() => {
+                if (window.lucide) {
+                    window.lucide.createIcons();
+                }
+            }, [name]);
+            return <i data-lucide={name} class={`${className}`} style={{ strokeWidth: strokeWidth }}></i>;
+        };
+
+        /* ========================================================================
+           PRODUCT DATABASE
+           ========================================================================
+           NOTE: image field supports:
+             - Full HTTPS URLs:       "https://example.com/image.jpg"
+             - Localhost paths:       "http://localhost:3000/images/product.jpg"
+             - Absolute local paths:  "/images/product.jpg"
+             - Relative paths:        "./images/product.jpg"
+             - Omitted / null:        shows branded SVG placeholder automatically
+        */
+        const PRODUCTS = [
+            {
+                id: "holy-trinity",
+                title: "The Holy Trinity",
+                price: 300.00,
+                category: "Apparel",
+                badge: "Active Release",
+                released: true,
+                desc: "A premium heavyweight tee featuring an elegant triquetra baseline grid.",
+                details: ["100% organic cotton", "Minimalist structural threefold printing"],
+                image: "./images/us3.png",
+                gridSpot: "01",
+                sketchType: "TRI-GRID"
+            },
+            {
+                id: "burning-bush",
+                title: "Burning Bush",
+                price: 400.00,
+                category: "Apparel",
+                badge: "Active Release",
+                released: true,
+                desc: "A bold structured pullover hoodie exploring the unquenchable fire.",
+                details: ["Heavy cotton-fleece blend", "Custom graphic flame coordinate map"],
+                image: "./images/us4.png",
+                gridSpot: "02",
+                sketchType: "FLAME"
+            },
+            {
+                id: "mustard-seed",
+                title: "DC",
+                price: 0.00,
+                category: "Accessories",
+                badge: "Coming Soon",
+                released: false,
+                desc: "A miniature brass-alloy capsule preserving a single grain of absolute layout confidence.",
+                details: ["Machined solid brass capsule core"],
+                image: "",
+                gridSpot: "06",
+                comingSoonMessage: "Did you know? A mustard seed measures only about 1 to 2 millimeters in diameter...",
+                sketchType: "SEED-CAP"
+            }
+        ];
+
+        function App() {
+            // View Navigation: Controls rendering between ('shop' | 'checkout' | 'success')
+            const [view, setView] = useState('shop');
+            // Layout Theme Controller: Dynamic styling classes ('light' | 'dark' | 'orange')
+            const [theme, setTheme] = useState('light');
+            // Blueprint Aesthetics Toggle: Switch background grid coordinate overlays on/off
+            const [showGrid, setShowGrid] = useState(true);
+            // Carry Bag Store: Stores items added to the cart
+            const [bag, setBag] = useState([]);
+            // Carry Bag Overlay: Animation flag for the slide-out mini cart panel
+            const [isBagOpen, setIsBagOpen] = useState(false);
+            // Full Specs Inspector Target: Handles modal target for selected active item specs
+            const [selectedProduct, setSelectedProduct] = useState(null);
+            // Devotional Popups: Handles target and message for the "Coming Soon" prompt modals
+            const [devotionalModal, setDevotionalModal] = useState(null);
+            // Active Catalog Filters: Limits grid outputs via categories
+            const [filterCategory, setFilterCategory] = useState('All');
+            const [hoveredProduct, setHoveredProduct] = useState(null);
+            // Console Toast Notification: Outputs transient system messages
+            const [toastMessage, setToastMessage] = useState(null);
+            // Newsletter signup input
+            const [newsletterEmail, setNewsletterEmail] = useState('');
+
+            // Dynamic derived state filtering active and coming soon products
+            const filteredProducts = useMemo(() => {
+                if (filterCategory === 'All') return PRODUCTS;
+                return PRODUCTS.filter(p => p.category === filterCategory);
+            }, [filterCategory]);
+
+            /*
+             * FIX #13 — Added cardholderName to controlled form state.
+             * ROOT CAUSE: The "Cardholder Name" input had no value prop and no onChange
+             * handler, making it a completely uncontrolled input. Its value was never
+             * captured into checkoutForm, never validated, and never used in the receipt.
+             */
+            const [checkoutForm, setCheckoutForm] = useState({
+                firstName: '',
+                lastName: '',
+                email: '',
+                phone: '',
+                addressLine1: '',
+                addressLine2: '',
+                city: '',
+                province: 'Gauteng',
+                postalCode: '',
+                paymentMethod: 'card',
+                cardholderName: '',
+                cardNumber: '',
+                cardExpiry: '',
+                cardCvc: '',
+                eftBank: 'FNB'
+            });
+
+            const [receiptInfo, setReceiptInfo] = useState(null);
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [processingStep, setProcessingStep] = useState(0);
+
+            useEffect(() => {
+                window.scrollTo(0, 0);
+            }, [view]);
+
+            /*
+             * FIX #2 / #3 — Normalize size to integer for consistent storage and lookup.
+             * ROOT CAUSE: size was stored as a string (e.g. "2"). Array indexing with a
+             * string coerces correctly in JS, but the behaviour is implicit and fragile.
+             * Normalising to an integer makes equality checks, array lookups, and future
+             * comparisons explicit and type-safe.
+             */
+            const SIZE_LABELS = ['XS', 'S', 'M', 'L'];
+            const SIZE_LABELS_FULL = ['XS (0)', 'S (1)', 'M (2)', 'L (3)'];
+
+            const addToBag = (product, size = 2) => {
+                if (!product.released) {
+                    setDevotionalModal(product.comingSoonMessage);
+                    return;
+                }
+                // Normalise size to a safe integer index
+                const sizeIndex = parseInt(size, 10);
+                const existingIndex = bag.findIndex(
+                    item => item.product.id === product.id && item.size === sizeIndex
+                );
+                if (existingIndex > -1) {
+                    const updated = [...bag];
+                    updated[existingIndex].quantity += 1;
+                    setBag(updated);
+                } else {
+                    setBag([...bag, { product, size: sizeIndex, quantity: 1 }]);
+                }
+                const sizeLabel = SIZE_LABELS[sizeIndex] ?? sizeIndex;
+                triggerToast(`Added ${product.title} (Size: ${sizeLabel}) to your carry bag.`);
+            };
+
+            const updateQuantity = (index, delta) => {
+                const updated = [...bag];
+                updated[index].quantity += delta;
+                if (updated[index].quantity <= 0) {
+                    updated.splice(index, 1);
+                }
+                setBag(updated);
+            };
+
+            const subtotal = useMemo(() => {
+                return bag.reduce((sum, item) => sum + (item.product.price * item.quantity), 0);
+            }, [bag]);
+
+            /*
+             * FIX #6 — VAT calculation corrected to South African inclusive method.
+             * ROOT CAUSE: The original code labelled VAT as "15% Inc." (meaning the price
+             * already includes VAT) but then calculated vatAmount = subtotal * 0.15, which
+             * adds an *extra* 15% on top — effectively charging 30% tax. The correct
+             * VAT-inclusive formula isolates the VAT portion already embedded in the price.
+             *   VAT portion = price - (price ÷ 1.15)
+             * The grand total remains equal to subtotal because VAT is already included.
+             */
+            const vatAmount = useMemo(() => subtotal - subtotal / 1.15, [subtotal]);
+
+            const totalItems = useMemo(() => {
+                return bag.reduce((sum, item) => sum + item.quantity, 0);
+            }, [bag]);
+
+            const themeClasses = {
+                light: {
+                    bg: "bg-[#F5F5F3] text-[#000000]",
+                    border: "border-[#1c1c1c]",
+                    borderMuted: "border-[#1c1c1c]/10",
+                    accent: "bg-[#FF4F00] text-white",
+                    button: "bg-[#000000] text-white hover:bg-neutral-800 disabled:bg-neutral-400",
+                    buttonOutline: "border-[#000000] text-[#000000] hover:bg-[#000000] hover:text-white disabled:opacity-50",
+                    cardHover: "hover:bg-[#EAEAEA]",
+                    panel: "bg-[#F5F5F3]",
+                    gridText: "text-[#000000]/30",
+                    highlight: "text-[#FF4F00]",
+                    input: "bg-white text-black border-neutral-300 focus:border-black",
+                    imgBg: "rgba(0,0,0,0.03)"
+                },
+                dark: {
+                    bg: "bg-[#111111] text-[#F5F5F5]",
+                    border: "border-[#F5F5F5]",
+                    borderMuted: "border-[#F5F5F5]/10",
+                    accent: "bg-[#F5F5F5] text-black",
+                    button: "bg-[#F5F5F5] text-black hover:bg-neutral-200 disabled:bg-neutral-700",
+                    buttonOutline: "border-[#F5F5F5] text-[#F5F5F5] hover:bg-[#F5F5F5] hover:text-black disabled:opacity-50",
+                    cardHover: "hover:bg-[#1a1a1a]",
+                    panel: "bg-[#111111]",
+                    gridText: "text-[#F5F5F5]/30",
+                    highlight: "text-neutral-400",
+                    input: "bg-[#222222] text-white border-neutral-700 focus:border-white",
+                    imgBg: "rgba(255,255,255,0.03)"
+                },
+                orange: {
+                    bg: "bg-[#FF4F00] text-[#FFFFFF]",
+                    border: "border-[#FFFFFF]",
+                    borderMuted: "border-[#FFFFFF]/20",
+                    accent: "bg-[#FFFFFF] text-[#FF4F00]",
+                    button: "bg-[#FFFFFF] text-[#FF4F00] hover:bg-neutral-100 disabled:bg-neutral-400",
+                    buttonOutline: "border-[#FFFFFF] text-[#FFFFFF] hover:bg-[#FFFFFF] hover:text-[#FF4F00] disabled:opacity-50",
+                    cardHover: "hover:bg-[#e04500]",
+                    panel: "bg-[#FF4F00]",
+                    gridText: "text-[#FFFFFF]/40",
+                    highlight: "text-[#FFCD00]",
+                    input: "bg-[#b33700] text-white border-orange-400 focus:border-white placeholder-orange-300",
+                    imgBg: "rgba(0,0,0,0.15)"
+                }
+            }[theme];
+
+            /* ========================================================================
+               SCHEMATIC BLUEPRINT RENDERING ENGINE
+               Used only as a decorative overlay / badge — not as the primary visual.
+            */
+            const renderBlueprint = (sketchType, currentTheme, isHovered) => {
+                const color = currentTheme === 'dark' ? '#F5F5F5' : currentTheme === 'orange' ? '#FFFFFF' : '#000000';
+                return (
+                    <svg viewBox="0 0 100 100" className={`w-full h-full transition-transform duration-500 ${isHovered ? 'scale-110' : 'scale-100'}`}>
+                        <rect x="10" y="10" width="80" height="80" fill="none" stroke={color} strokeWidth="1" strokeDasharray="4 4" opacity="0.6" />
+                        <line x1="10" y1="50" x2="90" y2="50" stroke={color} strokeWidth="0.5" opacity="0.3" />
+                        <line x1="50" y1="10" x2="50" y2="90" stroke={color} strokeWidth="0.5" opacity="0.3" />
+                        <circle cx="50" cy="50" r="12" fill="none" stroke={color} strokeWidth="0.8" opacity="0.5" />
+                        <text x="50" y="54" fontSize="7" fill={color} textAnchor="middle" fontFamily="monospace" opacity="0.8">
+                            {sketchType || 'SKETCH'}
+                        </text>
+                    </svg>
+                );
+            };
+
+            /* ========================================================================
+               PRODUCT IMAGE RENDERING ENGINE
+               ========================================================================
+               FIX #8 / #9 / #10 / #11
+               ROOT CAUSES:
+                 #8  — renderProductImage was defined but NEVER called anywhere; product
+                       grids used renderBlueprint exclusively, wasting all product photos.
+                 #9  — dark:bg-white/[0.03] Tailwind class doesn't work with the CDN
+                       because Tailwind CDN defaults to media-query dark mode strategy,
+                       not the 'class' strategy. Fixed by using an inline style that reads
+                       from themeClasses.imgBg (computed from live theme state).
+                 #10 — Fallback used placehold.co CDN which: (a) fails offline, and
+                       (b) can trigger a second network error, risking an infinite onerror
+                       loop before the null-guard fires. Replaced with inline SVG data URL.
+                 #11 — Product cards showed only SVG wireframes with no real photos.
+                       Now shows actual product photos as the primary visual with a
+                       blueprint overlay badge on hover.
+
+               Supports: HTTPS URLs, http://localhost/*, /images/*, relative paths, null.
+            */
+            const renderProductImage = (product, isHovered, className = "w-full h-full object-cover") => {
+                const imgSrc = normalizeImageUrl(product.image);
+                const scaleClass = isHovered ? "scale-105" : "scale-100";
+
+                return (
+                    <div
+                        className="relative w-full h-full overflow-hidden"
+                        style={{ backgroundColor: themeClasses.imgBg }}
+                    >
+                        {/* Primary product photograph */}
+                        <img
+                            src={imgSrc || createPlaceholder(product.title)}
+                            alt={product.title}
+                            className={`${className} transition-transform duration-700 ${scaleClass} opacity-95`}
+                            onError={(e) => handleImageError(e, product.title)}
+                        />
+
+                        {/* Decorative blueprint badge — overlay on hover, not primary visual */}
+                        {isHovered && (
+                            <div className="absolute bottom-2 left-2 w-10 h-10 opacity-70 pointer-events-none">
+                                {renderBlueprint(product.sketchType, theme, false)}
+                            </div>
+                        )}
+
+                        {/* Sketch type label */}
+                        <div className="absolute top-2 right-2 mono text-[7px] bg-black/40 text-white px-1.5 py-0.5 rounded pointer-events-none">
+                            {product.sketchType}
+                        </div>
+                    </div>
+                );
+            };
+
+            /* Small thumbnail variant used in bag / checkout summary rows */
+            const renderProductThumb = (product) => {
+                const imgSrc = normalizeImageUrl(product.image);
+                return (
+                    <div className="w-full h-full overflow-hidden" style={{ backgroundColor: themeClasses.imgBg }}>
+                        <img
+                            src={imgSrc || createPlaceholder(product.title)}
+                            alt={product.title}
+                            className="w-full h-full object-cover"
+                            onError={(e) => handleImageError(e, product.title)}
+                        />
+                    </div>
+                );
+            };
+
+            const triggerToast = (msg) => {
+                setToastMessage(msg);
+                setTimeout(() => {
+                    setToastMessage(null);
+                }, 4000);
+            };
+
+            /*
+             * FIX #4 — Card number sanitisation regex corrected.
+             * ROOT CAUSE: Original regex was /\d{4,16}/g which requires a minimum of
+             * 4 consecutive digits before it matches. When a user types 1, 2, or 3
+             * digits, `matches` is null and the code falls back to e.target.value
+             * (raw unformatted), bypassing the digit-only sanitisation entirely and
+             * allowing non-numeric characters to enter the field during early input.
+             * Fix: change to /\d{1,16}/g so any quantity of digits triggers formatting.
+             */
+            const handleCardNumberChange = (e) => {
+                let v = e.target.value.replace(/\s+/g, '').replace(/[^0-9]/gi, '');
+                let matches = v.match(/\d{1,16}/g);
+                let match = (matches && matches[0]) || '';
+                let parts = [];
+                for (let i = 0, len = match.length; i < len; i += 4) {
+                    parts.push(match.substring(i, i + 4));
+                }
+                const formatted = parts.length > 0 ? parts.join(' ') : '';
+                setCheckoutForm({ ...checkoutForm, cardNumber: formatted.substring(0, 19) });
+            };
+
+            /*
+             * FIX #5 — Card expiry backspace UX corrected.
+             * ROOT CAUSE: Original code stripped non-digits from the raw input value,
+             * getting "MM" when the user backspaced from "MM/", then immediately
+             * re-inserted the slash because digits.length >= 2. This made it
+             * impossible for the user to delete past the slash divider, trapping
+             * the cursor. Fix: detect deletion direction from input length delta;
+             * only auto-insert the slash when adding characters (not deleting).
+             */
+            const handleCardExpiryChange = (e) => {
+                const raw = e.target.value;
+                const prev = checkoutForm.cardExpiry;
+                const isDeleting = raw.length < prev.length;
+
+                // Strip all non-digit characters, cap at 4 digits
+                let digits = raw.replace(/[^0-9]/g, '').substring(0, 4);
+
+                let result;
+                if (digits.length === 0) {
+                    result = '';
+                } else if (digits.length <= 2) {
+                    // Only auto-append slash when the user is typing forward
+                    result = (!isDeleting && digits.length === 2) ? digits + '/' : digits;
+                } else {
+                    result = digits.substring(0, 2) + '/' + digits.substring(2);
+                }
+
+                setCheckoutForm({ ...checkoutForm, cardExpiry: result.substring(0, 5) });
+            };
+
+            const handleSubmitCheckout = (e) => {
+                e.preventDefault();
+                const {
+                    firstName, lastName, email, phone,
+                    addressLine1, city, postalCode,
+                    paymentMethod, cardholderName, cardNumber, cardExpiry, cardCvc
+                } = checkoutForm;
+
+                if (!firstName || !lastName || !email || !phone || !addressLine1 || !city || !postalCode) {
+                    triggerToast("ERR: Missing shipping properties. All address vectors required.");
+                    return;
+                }
+
+                /*
+                 * FIX #13 — Cardholder name now validated during form submission.
+                 * ROOT CAUSE: Field was uncontrolled so its value was never in state
+                 * and therefore could never be validated or used.
+                 */
+                if (paymentMethod === 'card') {
+                    if (!cardholderName.trim()) {
+                        triggerToast("ERR: Cardholder name is required.");
+                        return;
+                    }
+                    if (cardNumber.replace(/\s/g, '').length < 15 || cardExpiry.length < 5 || cardCvc.length < 3) {
+                        triggerToast("ERR: Invalid credit metrics. Fix security tokens.");
+                        return;
+                    }
+                }
+
+                setIsProcessing(true);
+                setProcessingStep(0);
+
+                /*
+                 * FIX #12 — Uses the shared PROCESSING_STEPS constant.
+                 * Both this interval and the JSX modal now reference the same array,
+                 * eliminating the out-of-sync risk.
+                 */
+                const timer = setInterval(() => {
+                    setProcessingStep(prev => {
+                        if (prev >= PROCESSING_STEPS.length - 1) {
+                            clearInterval(timer);
+                            /*
+                             * FIX #7 — totalPaid is subtotal (prices are VAT-inclusive).
+                             * ROOT CAUSE: Receipt used subtotal but the checkout total
+                             * row and receipt row displayed the same subtotal figure,
+                             * making the VAT line appear to add no value to the total.
+                             * With VAT-inclusive pricing (standard SA retail), the grand
+                             * total equals the subtotal — no extra amount is added.
+                             */
+                            setReceiptInfo({
+                                orderNo: "DC-" + Math.floor(100000 + Math.random() * 900000),
+                                tracker: "ZA-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
+                                clientName: `${firstName} ${lastName}`,
+                                clientEmail: email,
+                                clientAddress: `${addressLine1}, ${city}, ${checkoutForm.province}, RSA, ${postalCode}`,
+                                items: [...bag],
+                                totalPaid: subtotal,
+                                vatIncluded: vatAmount,
+                                date: new Date().toLocaleDateString('en-ZA')
+                            });
+                            setIsProcessing(false);
+                            setBag([]);
+                            setView('success');
+                            return 0;
+                        }
+                        return prev + 1;
+                    });
+                }, 900);
+            };
+
+            const handleSubscribeNewsletter = (e) => {
+                e.preventDefault();
+                if (!newsletterEmail) return;
+                triggerToast(`SUCCESS: ${newsletterEmail} successfully committed to ledger.`);
+                setNewsletterEmail('');
+            };
+
+            return (
+                <div className={`min-h-screen transition-colors duration-500 flex flex-col ${themeClasses.bg} relative theme-${theme}`}>
+
+                    {/* Background Tech Grid lines */}
+                    {showGrid && (
+                        <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
+                            <div className={`absolute left-[8%] top-0 bottom-0 border-r ${themeClasses.borderMuted} h-full`}></div>
+                            <div className={`absolute left-[25%] top-0 bottom-0 border-r ${themeClasses.borderMuted} h-full`}></div>
+                            <div className={`absolute left-[50%] top-0 bottom-0 border-r ${themeClasses.borderMuted} h-full`}></div>
+                            <div className={`absolute left-[75%] top-0 bottom-0 border-r ${themeClasses.borderMuted} h-full`}></div>
+                            <div className={`absolute left-[92%] top-0 bottom-0 border-r ${themeClasses.borderMuted} h-full`}></div>
+
+                            <div className={`absolute top-[120px] left-0 right-0 border-b ${themeClasses.borderMuted} w-full`}></div>
+                            <div className={`absolute top-[400px] left-0 right-0 border-b ${themeClasses.borderMuted} w-full`}></div>
+                            <div className={`absolute top-[800px] left-0 right-0 border-b ${themeClasses.borderMuted} w-full`}></div>
+                            <div className={`absolute bottom-[100px] left-0 right-0 border-b ${themeClasses.borderMuted} w-full`}></div>
+
+                            <div className={`absolute top-4 left-4 mono text-[8px] ${themeClasses.gridText}`}>GRID_SYS: ACTIVE</div>
+                            <div className={`absolute top-[130px] left-[9%] mono text-[7px] ${themeClasses.gridText}`}>SEC_A // X:08</div>
+                            <div className={`absolute top-[410px] left-[26%] mono text-[7px] ${themeClasses.gridText}`}>SEC_B // Y:40</div>
+                        </div>
+                    )}
+
+                    {/* ========================================================================
+                       HEADER
+                       ========================================================================
+                    */}
+                    <header className={`sticky top-0 z-40 border-b ${themeClasses.border} backdrop-blur-md bg-opacity-80 transition-colors duration-500`}>
+                        <div className="max-w-[1600px] mx-auto grid grid-cols-12 items-center text-xs md:text-sm">
+
+                            <div
+                                onClick={() => setView('shop')}
+                                className={`col-span-5 md:col-span-4 p-4 md:p-6 border-r ${themeClasses.border} flex items-center space-x-2 cursor-pointer group`}
+                            >
+                                <div className="relative flex items-center">
+                                    <span className="font-black tracking-tight text-xl md:text-2xl text-[#FF4F00] transition-colors">DC®</span>
+                                </div>
+                            </div>
+
+                            <div className={`col-span-4 md:col-span-5 p-4 md:p-6 border-r ${themeClasses.border} flex items-center justify-center space-x-4 md:space-x-8`}>
+                                <button
+                                    onClick={() => { setView('shop'); setFilterCategory('All'); }}
+                                    className={`font-medium uppercase tracking-widest hover:opacity-100 transition-opacity ${view === 'shop' ? 'underline decoration-2 underline-offset-4' : 'opacity-60'}`}
+                                >
+                                    Catalog
+                                </button>
+                                <button
+                                    onClick={() => setShowGrid(!showGrid)}
+                                    className={`hidden sm:flex items-center space-x-1 mono text-[10px] border px-2 py-0.5 rounded transition-all ${showGrid ? themeClasses.accent : 'opacity-60'}`}
+                                >
+                                    <Icon name="grid" className="w-3 h-3" />
+                                    <span>GRID LINES</span>
+                                </button>
+
+                                <div className="flex items-center border rounded overflow-hidden p-0.5">
+                                    <button
+                                        onClick={() => setTheme('light')}
+                                        className={`px-2 py-0.5 rounded text-[9px] font-bold transition-all ${theme === 'light' ? 'bg-[#000000] text-[#FFFFFF]' : 'opacity-60'}`}
+                                    >
+                                        L
+                                    </button>
+                                    <button
+                                        onClick={() => setTheme('dark')}
+                                        className={`px-2 py-0.5 rounded text-[9px] font-bold transition-all ${theme === 'dark' ? 'bg-[#FFFFFF] text-[#000000]' : 'opacity-60'}`}
+                                    >
+                                        D
+                                    </button>
+                                    <button
+                                        onClick={() => setTheme('orange')}
+                                        className={`px-2 py-0.5 rounded text-[9px] font-bold transition-all ${theme === 'orange' ? 'bg-[#FFFFFF] text-[#FF4F00]' : 'opacity-60'}`}
+                                    >
+                                        O
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div
+                                onClick={() => { if (view !== 'checkout') setIsBagOpen(true); }}
+                                className={`col-span-3 border-r-0 md:col-span-3 p-4 md:p-6 flex items-center justify-end md:justify-between cursor-pointer group hover:bg-black/5 transition-all ${view === 'checkout' ? 'pointer-events-none opacity-40' : ''}`}
+                            >
+                                <span className="hidden md:inline font-mono text-xs opacity-60">YOUR CARRY BAG:</span>
+                                <div className="flex items-center space-x-2">
+                                    <div className="relative">
+                                        <Icon name="shopping-bag" className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                                        {totalItems > 0 && (
+                                            <span className="absolute -top-1.5 -right-2 bg-[#FF4F00] text-white text-[8px] font-bold rounded-full w-4 h-4 flex items-center justify-center border border-white">
+                                                {totalItems}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span className="font-mono text-xs font-semibold">({totalItems})</span>
+                                </div>
+                            </div>
+
+                        </div>
+                    </header>
+
+                    {/* DYNAMIC VIEW SWITCH ROUTER */}
+                    {(() => {
+                        switch (view) {
+
+                            // ============================================================
+                            // SHOP VIEW
+                            // ============================================================
+                            case 'shop':
+                                return (
+                                    <React.Fragment>
+
+                                        <div className={`w-full border-b ${themeClasses.border} overflow-hidden select-none py-6 md:py-12 bg-black/[0.02]`}>
+                                            <div className="max-w-[1600px] mx-auto px-4">
+                                                <h1 className="text-[12vw] sm:text-[14vw] md:text-[16vw] font-black tracking-tighter leading-none text-[#FF4F00] uppercase text-center w-full block font-sans">
+                                                    Disciple Club
+                                                </h1>
+                                            </div>
+                                        </div>
+
+                                        <section className={`border-b ${themeClasses.border} z-10 transition-colors duration-500`}>
+                                            <div className="max-w-[1600px] mx-auto grid grid-cols-12">
+
+                                                <div className={`col-span-12 md:col-span-8 p-6 md:p-12 border-b md:border-b-0 md:border-r ${themeClasses.border} flex flex-col justify-between`}>
+                                                    <div className="space-y-4">
+                                                        <h2 className="text-4xl sm:text-6xl lg:text-8xl font-black tracking-tight leading-none uppercase text-[#FF4F00]">
+                                                            
+                                                        </h2>
+                                                    </div>
+
+                                                    <p className="mt-8 text-sm md:text-base max-w-xl opacity-80 leading-relaxed">
+                                                        Created by the <span className="underline font-semibold">Disciple Club</span> team.
+                                                    </p>
+                                                </div>
+
+                                                <div className="col-span-12 md:col-span-4 p-6 md:p-12 flex flex-col justify-center space-y-8">
+                                                    <div className="space-y-4">
+                                                        <div className="flex justify-between items-center text-xs border-b pb-2">
+                                                            <span className="opacity-60 uppercase tracking-widest">Active Releases</span>
+                                                            <span className="font-mono">2 Products</span>
+                                                        </div>
+                                                        <div className="flex justify-between items-center text-xs">
+                                                            <span className="opacity-60 uppercase tracking-widest">More Coming In</span>
+                                                            <span className="font-mono text-[#FF4F00] font-bold">NOVEMBER 2026</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                            </div>
+                                        </section>
+
+                                        <div className={`sticky top-[53px] md:top-[69px] z-30 border-b ${themeClasses.border} ${themeClasses.panel} transition-colors duration-500`}>
+                                            <div className="max-w-[1600px] mx-auto flex overflow-x-auto whitespace-nowrap divide-x divide-black/10">
+                                                {['All', 'Apparel', 'Gear', 'Accessories'].map((cat, idx) => (
+                                                    <button
+                                                        key={cat}
+                                                        onClick={() => setFilterCategory(cat)}
+                                                        className={`px-8 py-4 text-xs font-mono uppercase tracking-widest transition-all hover:bg-black/5 ${filterCategory === cat ? 'font-black bg-black/10 underline underline-offset-4' : 'opacity-70'}`}
+                                                    >
+                                                        [{idx + 1}] {cat}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {/*
+                                         * FIX #11 — Product grid now renders actual product photos.
+                                         * ROOT CAUSE: renderBlueprint was the only visual shown in each
+                                         * card. The Unsplash product images in PRODUCTS were never
+                                         * displayed to the customer. Now renderProductImage shows the
+                                         * real photograph as the primary visual; the blueprint appears
+                                         * as a small decorative overlay badge when hovering.
+                                         */}
+                                        <main className="flex-grow z-10 max-w-[1600px] w-full mx-auto">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 divide-x-0 sm:divide-x border-b border-black/10">
+
+                                                {filteredProducts.map((product) => {
+                                                    const isHovered = hoveredProduct === product.id;
+                                                    return (
+                                                        <div
+                                                            key={product.id}
+                                                            onClick={() => {
+                                                                if (!product.released) {
+                                                                    setDevotionalModal(product.comingSoonMessage);
+                                                                }
+                                                            }}
+                                                            className={`group relative flex flex-col justify-between p-6 md:p-8 transition-all-custom border-b border-r ${themeClasses.borderMuted} ${themeClasses.cardHover} ${!product.released ? 'cursor-pointer' : ''}`}
+                                                            onMouseEnter={() => setHoveredProduct(product.id)}
+                                                            onMouseLeave={() => setHoveredProduct(null)}
+                                                        >
+                                                            {/* Coordinate Labels */}
+                                                            <div className="flex justify-between items-start mb-4">
+                                                                <span className="mono text-[10px] opacity-40">LOC: {product.gridSpot}</span>
+                                                                <div className="flex items-center space-x-2">
+                                                                    <span className="mono text-[9px] px-1.5 py-0.5 border rounded-sm opacity-60">
+                                                                        {product.category}
+                                                                    </span>
+                                                                    <span className={`mono text-[9px] px-1.5 py-0.5 rounded-sm ${product.released ? themeClasses.accent : 'bg-neutral-500/20 text-neutral-400'}`}>
+                                                                        {product.badge}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Product Image — actual photograph as primary visual */}
+                                                            <div className="h-64 relative my-2 rounded-lg overflow-hidden">
+                                                                {renderProductImage(product, isHovered)}
+
+                                                                {/* Hover overlay: Inspect prompt (released) or lock screen (coming soon) */}
+                                                                {product.released ? (
+                                                                    <div className="absolute inset-0 flex items-center justify-center bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+                                                                        <span className="mono text-[9px] border px-2 py-1 bg-white text-black font-semibold rounded shadow-md uppercase">
+                                                                            Inspect Blueprint
+                                                                        </span>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity">
+                                                                        <Icon name="lock" className="w-6 h-6 text-white mb-2" />
+                                                                        <span className="mono text-[10px] text-white tracking-widest font-bold uppercase">
+                                                                            RELEASE NOV_2026
+                                                                        </span>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+
+                                                            {/* Financial Indices & Actions */}
+                                                            <div className="mt-4 space-y-4">
+                                                                <div className="flex justify-between items-end">
+                                                                    <h3 className="text-xl font-bold uppercase tracking-tight group-hover:underline">
+                                                                        {product.title}
+                                                                    </h3>
+                                                                    <span className="mono text-base font-semibold">
+                                                                        {product.released ? `R ${product.price.toFixed(2)}` : "LOCKED"}
+                                                                    </span>
+                                                                </div>
+
+                                                                <p className="text-xs opacity-75 line-clamp-2 h-8">
+                                                                    {product.desc}
+                                                                </p>
+
+                                                                {/* Catalog Row Action Controllers */}
+                                                                <div className="pt-2">
+                                                                    {product.released ? (
+                                                                        <div className="grid grid-cols-2 gap-2">
+                                                                            <button
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    setSelectedProduct(product);
+                                                                                }}
+                                                                                className={`w-full py-2 text-center text-xs uppercase tracking-widest font-bold border transition-all ${themeClasses.buttonOutline}`}
+                                                                            >
+                                                                                Full Specs
+                                                                            </button>
+                                                                            <button
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    addToBag(product, 2);
+                                                                                }}
+                                                                                className={`w-full py-2 text-center text-xs uppercase tracking-widest font-bold transition-all ${themeClasses.button}`}
+                                                                            >
+                                                                                Add to Bag
+                                                                            </button>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <button
+                                                                            onClick={() => setDevotionalModal(product.comingSoonMessage)}
+                                                                            className="w-full py-2 text-center text-xs uppercase tracking-widest font-mono font-bold transition-all border border-dashed border-neutral-400/50 opacity-60 hover:opacity-100"
+                                                                        >
+                                                                            [ COMING SOON - NOVEMBER ]
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="absolute bottom-2 right-2 opacity-10 pointer-events-none">
+                                                                <span className="mono text-[8px]">{product.id.toUpperCase()}</span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </main>
+                                    </React.Fragment>
+                                );
+
+                            // ============================================================
+                            // CHECKOUT VIEW
+                            // ============================================================
+                            case 'checkout':
+                                return (
+                                    <main className="flex-grow z-10 max-w-[1400px] w-full mx-auto p-4 md:p-8">
+
+                                        {/* Back Link Header */}
+                                        <div className="mb-6 flex items-center justify-between">
+                                            <button
+                                                onClick={() => setView('shop')}
+                                                className="inline-flex items-center space-x-2 text-xs font-mono tracking-wider uppercase opacity-75 hover:opacity-100"
+                                            >
+                                                <Icon name="arrow-left" className="w-4 h-4" />
+                                                <span>Return to Blueprint Canvas</span>
+                                            </button>
+                                            <span className="mono text-[10px] opacity-60">CHECKOUT_CORE_SYS_v2.1</span>
+                                        </div>
+
+                                        {bag.length === 0 ? (
+                                            <div className="text-center py-24 border rounded border-dashed flex flex-col items-center space-y-4">
+                                                <div className="p-4 border rounded-full"><Icon name="alert-triangle" className="w-8 h-8 text-[#FF4F00]" /></div>
+                                                <h3 className="text-2xl font-bold uppercase">Your Carry Bag is Empty</h3>
+                                                <p className="text-xs opacity-70 max-w-sm">Cannot formulate compiling parameters with 0 parameters. Please select a designer specimen.</p>
+                                                <button
+                                                    onClick={() => setView('shop')}
+                                                    className={`px-8 py-3 uppercase text-xs tracking-wider font-bold ${themeClasses.button}`}
+                                                >
+                                                    View Specimen List
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+
+                                                {/* Left Panel: Customer, Logistics & Secure Gate inputs */}
+                                                <div className="lg:col-span-7 space-y-8">
+                                                    <form onSubmit={handleSubmitCheckout} className="space-y-8">
+
+                                                        {/* Step 1: Customer parameters identification */}
+                                                        <div className={`p-6 border rounded-lg ${themeClasses.border} space-y-4`}>
+                                                            <div className="flex items-center space-x-2 border-b pb-3 mb-2">
+                                                                <span className="mono text-[10px] bg-[#FF4F00] text-white rounded-full w-4 h-4 flex items-center justify-center">1</span>
+                                                                <h3 className="font-bold uppercase tracking-wider text-sm">Customer Parameters</h3>
+                                                            </div>
+
+                                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">First Name *</label>
+                                                                    <input
+                                                                        type="text"
+                                                                        required
+                                                                        value={checkoutForm.firstName}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, firstName: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        placeholder="Alan"
+                                                                    />
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">Last Name *</label>
+                                                                    <input
+                                                                        type="text"
+                                                                        required
+                                                                        value={checkoutForm.lastName}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, lastName: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        placeholder="Turing"
+                                                                    />
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">Client Email *</label>
+                                                                    <input
+                                                                        type="email"
+                                                                        required
+                                                                        value={checkoutForm.email}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, email: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        placeholder="turing@disciple.club"
+                                                                    />
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">Phone Number *</label>
+                                                                    <input
+                                                                        type="tel"
+                                                                        required
+                                                                        value={checkoutForm.phone}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, phone: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        placeholder="+27 82 123 4567"
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Step 2: Shipping Dispatch Logistics */}
+                                                        <div className={`p-6 border rounded-lg ${themeClasses.border} space-y-4`}>
+                                                            <div className="flex items-center space-x-2 border-b pb-3 mb-2">
+                                                                <span className="mono text-[10px] bg-[#FF4F00] text-white rounded-full w-4 h-4 flex items-center justify-center">2</span>
+                                                                <h3 className="font-bold uppercase tracking-wider text-sm">Dispatch Logistics (South Africa Only)</h3>
+                                                            </div>
+
+                                                            <div className="space-y-1">
+                                                                <label className="mono text-[10px] uppercase font-bold">Address Line 1 *</label>
+                                                                <input
+                                                                    type="text"
+                                                                    required
+                                                                    value={checkoutForm.addressLine1}
+                                                                    onChange={(e) => setCheckoutForm({ ...checkoutForm, addressLine1: e.target.value })}
+                                                                    className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                    placeholder="Unit 14, Design Park"
+                                                                />
+                                                            </div>
+
+                                                            <div className="space-y-1">
+                                                                <label className="mono text-[10px] uppercase font-bold">Address Line 2 (Optional)</label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={checkoutForm.addressLine2}
+                                                                    onChange={(e) => setCheckoutForm({ ...checkoutForm, addressLine2: e.target.value })}
+                                                                    className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                    placeholder="100 Jan Smuts Avenue"
+                                                                />
+                                                            </div>
+
+                                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">City / Hub *</label>
+                                                                    <input
+                                                                        type="text"
+                                                                        required
+                                                                        value={checkoutForm.city}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, city: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        placeholder="Cape Town"
+                                                                    />
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">Province *</label>
+                                                                    <select
+                                                                        value={checkoutForm.province}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, province: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                    >
+                                                                        <option value="Gauteng">Gauteng</option>
+                                                                        <option value="Western Cape">Western Cape</option>
+                                                                        <option value="KwaZulu-Natal">KwaZulu-Natal</option>
+                                                                        <option value="Eastern Cape">Eastern Cape</option>
+                                                                        <option value="Free State">Free State</option>
+                                                                        <option value="Limpopo">Limpopo</option>
+                                                                        <option value="Mpumalanga">Mpumalanga</option>
+                                                                        <option value="North West">North West</option>
+                                                                        <option value="Northern Cape">Northern Cape</option>
+                                                                    </select>
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    <label className="mono text-[10px] uppercase font-bold">Postal Code *</label>
+                                                                    <input
+                                                                        type="text"
+                                                                        required
+                                                                        value={checkoutForm.postalCode}
+                                                                        onChange={(e) => setCheckoutForm({ ...checkoutForm, postalCode: e.target.value })}
+                                                                        className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        placeholder="8001"
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Step 3: Payment details allocation */}
+                                                        <div className={`p-6 border rounded-lg ${themeClasses.border} space-y-4`}>
+                                                            <div className="flex items-center space-x-2 border-b pb-3 mb-2">
+                                                                <span className="mono text-[10px] bg-[#FF4F00] text-white rounded-full w-4 h-4 flex items-center justify-center">3</span>
+                                                                <h3 className="font-bold uppercase tracking-wider text-sm">Secure Payment Gate</h3>
+                                                            </div>
+
+                                                            <div className="grid grid-cols-2 gap-2 p-1 border rounded">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setCheckoutForm({ ...checkoutForm, paymentMethod: 'card' })}
+                                                                    className={`py-2 text-xs font-mono uppercase tracking-wider font-bold rounded ${checkoutForm.paymentMethod === 'card' ? themeClasses.accent : 'opacity-60'}`}
+                                                                >
+                                                                    Credit / Debit Card
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setCheckoutForm({ ...checkoutForm, paymentMethod: 'eft' })}
+                                                                    className={`py-2 text-xs font-mono uppercase tracking-wider font-bold rounded ${checkoutForm.paymentMethod === 'eft' ? themeClasses.accent : 'opacity-60'}`}
+                                                                >
+                                                                    Instant EFT
+                                                                </button>
+                                                            </div>
+
+                                                            {checkoutForm.paymentMethod === 'card' ? (
+                                                                <div className="space-y-4">
+                                                                    {/*
+                                                                     * FIX #13 — Cardholder name is now a fully controlled input.
+                                                                     * value and onChange are wired to checkoutForm.cardholderName.
+                                                                     */}
+                                                                    <div className="space-y-1">
+                                                                        <label className="mono text-[10px] uppercase font-bold">Cardholder Name *</label>
+                                                                        <input
+                                                                            type="text"
+                                                                            required={checkoutForm.paymentMethod === 'card'}
+                                                                            value={checkoutForm.cardholderName}
+                                                                            onChange={(e) => setCheckoutForm({ ...checkoutForm, cardholderName: e.target.value })}
+                                                                            className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                            placeholder="ALAN M TURING"
+                                                                        />
+                                                                    </div>
+                                                                    <div className="space-y-1">
+                                                                        <label className="mono text-[10px] uppercase font-bold">Card Number</label>
+                                                                        <input
+                                                                            type="text"
+                                                                            required={checkoutForm.paymentMethod === 'card'}
+                                                                            value={checkoutForm.cardNumber}
+                                                                            onChange={handleCardNumberChange}
+                                                                            className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                            placeholder="4000 1234 5678 9010"
+                                                                        />
+                                                                    </div>
+                                                                    <div className="grid grid-cols-2 gap-4">
+                                                                        <div className="space-y-1">
+                                                                            <label className="mono text-[10px] uppercase font-bold">Expiry Date</label>
+                                                                            <input
+                                                                                type="text"
+                                                                                required={checkoutForm.paymentMethod === 'card'}
+                                                                                value={checkoutForm.cardExpiry}
+                                                                                onChange={handleCardExpiryChange}
+                                                                                className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                                placeholder="MM/YY"
+                                                                            />
+                                                                        </div>
+                                                                        <div className="space-y-1">
+                                                                            <label className="mono text-[10px] uppercase font-bold">CVV Code</label>
+                                                                            <input
+                                                                                type="password"
+                                                                                required={checkoutForm.paymentMethod === 'card'}
+                                                                                value={checkoutForm.cardCvc}
+                                                                                onChange={(e) => setCheckoutForm({ ...checkoutForm, cardCvc: e.target.value.replace(/[^0-9]/gi, '').substring(0, 3) })}
+                                                                                className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                                placeholder="123"
+                                                                            />
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            ) : (
+                                                                <div className="space-y-4 py-2">
+                                                                    <p className="text-xs opacity-75">Secure Instant EFT. Complete payment smoothly using local bank protocols.</p>
+                                                                    <div className="space-y-1">
+                                                                        <label className="mono text-[10px] uppercase font-bold">Select Bank</label>
+                                                                        <select
+                                                                            value={checkoutForm.eftBank}
+                                                                            onChange={(e) => setCheckoutForm({ ...checkoutForm, eftBank: e.target.value })}
+                                                                            className={`w-full p-3 border rounded text-sm font-mono ${themeClasses.input} outline-none`}
+                                                                        >
+                                                                            <option value="FNB">First National Bank (FNB)</option>
+                                                                            <option value="Standard Bank">Standard Bank</option>
+                                                                            <option value="Absa">Absa Bank</option>
+                                                                            <option value="Capitec">Capitec Bank</option>
+                                                                            <option value="Nedbank">Nedbank</option>
+                                                                            <option value="Investec">Investec</option>
+                                                                        </select>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+
+                                                        {/* Dispatch triggering button */}
+                                                        <button
+                                                            type="submit"
+                                                            className={`w-full py-4 text-center font-bold text-xs uppercase tracking-widest rounded transition-all ${themeClasses.button}`}
+                                                        >
+                                                            SUBMIT ORDER // SECURE RAND CHECKOUT (R {subtotal.toFixed(2)})
+                                                        </button>
+
+                                                    </form>
+                                                </div>
+
+                                                {/* Right Panel: Specimen compilation review summaries */}
+                                                {/*
+                                                 * FIX #14 — Removed duplicate 'border' class.
+                                                 * Original had: "p-6 border rounded-lg ${themeClasses.panel} border ${themeClasses.border}"
+                                                 * The first bare 'border' is redundant since themeClasses.border already includes the border colour class.
+                                                 */}
+                                                <div className="lg:col-span-5 space-y-6">
+                                                    <div className={`p-6 rounded-lg ${themeClasses.panel} border ${themeClasses.border} space-y-6`}>
+                                                        <h3 className="font-bold uppercase tracking-wider text-sm border-b pb-3">Specimen Compile Summary</h3>
+
+                                                        {/* Line reviews */}
+                                                        <div className="space-y-4 max-h-[350px] overflow-y-auto pr-2">
+                                                            {bag.map((item) => (
+                                                                <div key={`${item.product.id}-${item.size}`} className="flex space-x-4 items-center justify-between pb-4 border-b border-black/5 last:border-b-0">
+                                                                    <div className="flex items-center space-x-3">
+                                                                        {/*
+                                                                         * FIX #8 — Uses renderProductThumb (real photo) instead of renderBlueprint.
+                                                                         */}
+                                                                        <div className={`w-14 h-14 border ${themeClasses.borderMuted} rounded overflow-hidden flex-shrink-0`}>
+                                                                            {renderProductThumb(item.product)}
+                                                                        </div>
+                                                                        <div>
+                                                                            <h4 className="font-bold uppercase text-xs tracking-tight">{item.product.title}</h4>
+                                                                            <div className="flex space-x-2 text-[10px] opacity-60 mono mt-0.5">
+                                                                                <span>SZ: {SIZE_LABELS_FULL[item.size] ?? item.size}</span>
+                                                                                <span>•</span>
+                                                                                <span>R {item.product.price.toFixed(2)}</span>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+
+                                                                    <div className="flex items-center space-x-3">
+                                                                        <div className="flex items-center border rounded">
+                                                                            <button
+                                                                                onClick={() => updateQuantity(bag.indexOf(item), -1)}
+                                                                                className="px-1.5 py-0.5 text-xs hover:bg-black/10"
+                                                                            >-</button>
+                                                                            <span className="px-1.5 text-xs mono font-bold">{item.quantity}</span>
+                                                                            <button
+                                                                                onClick={() => updateQuantity(bag.indexOf(item), 1)}
+                                                                                className="px-1.5 py-0.5 text-xs hover:bg-black/10"
+                                                                            >+</button>
+                                                                        </div>
+                                                                        <span className="mono text-xs font-bold w-16 text-right">
+                                                                            R {(item.product.price * item.quantity).toFixed(2)}
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+
+                                                        {/*
+                                                         * FIX #6 / #7 — VAT display corrected.
+                                                         * Label updated to "VAT (15% Incl.)" and formula corrected to
+                                                         * isolate the VAT already embedded in the price.
+                                                         * Grand total = subtotal (no extra charge; VAT already included).
+                                                         */}
+                                                        <div className="border-t pt-4 space-y-2 text-xs mono">
+                                                            <div className="flex justify-between">
+                                                                <span className="opacity-60">Layout Pieces Sum:</span>
+                                                                <span>{totalItems} items</span>
+                                                            </div>
+                                                            <div className="flex justify-between">
+                                                                <span className="opacity-60">Subtotal (VAT Incl.):</span>
+                                                                <span>R {subtotal.toFixed(2)}</span>
+                                                            </div>
+                                                            <div className="flex justify-between">
+                                                                <span className="opacity-60">VAT (15% Incl.):</span>
+                                                                <span>R {vatAmount.toFixed(2)}</span>
+                                                            </div>
+                                                            <div className="flex justify-between">
+                                                                <span className="opacity-60">Architectural Courier Fee:</span>
+                                                                <span className="text-green-500 font-bold">FREE DELIVERY</span>
+                                                            </div>
+                                                            <div className="flex justify-between text-base font-bold border-t pt-3 mt-1">
+                                                                <span>GRAND TOTAL:</span>
+                                                                <span>R {subtotal.toFixed(2)}</span>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Design Quality SLA assurance */}
+                                                        <div className={`p-4 border rounded border-dashed ${themeClasses.borderMuted} flex items-start space-x-3`}>
+                                                            <div className="mt-0.5 text-[#FF4F00]"><Icon name="shield-check" className="w-4 h-4" /></div>
+                                                            <div className="text-[10px] space-y-1">
+                                                                <p className="font-bold uppercase">Dispatch SLA</p>
+                                                                <p className="opacity-75">All items are logged into our system instantly, compiled with visual precision, and dispatched within 24 hours of checkout signature.</p>
+                                                            </div>
+                                                        </div>
+
+                                                    </div>
+                                                </div>
+
+                                            </div>
+                                        )}
+                                    </main>
+                                );
+
+                            // ============================================================
+                            // SUCCESS VIEW
+                            // ============================================================
+                            case 'success':
+                                return (
+                                    <main className="flex-grow z-10 max-w-[900px] w-full mx-auto p-4 md:p-8">
+                                        <div className={`border ${themeClasses.border} rounded-xl p-6 md:p-12 space-y-8 relative overflow-hidden bg-black/5 backdrop-blur-md`}>
+
+                                            <div className="absolute top-0 right-0 p-3 opacity-20 mono text-[9px] select-text">
+                                                ID: {receiptInfo?.tracker}
+                                            </div>
+
+                                            {/* Transaction ticket status */}
+                                            <div className="text-center space-y-3">
+                                                <div className="inline-flex p-4 rounded-full bg-green-600 text-white animate-pulse">
+                                                    <Icon name="check-circle" className="w-8 h-8" />
+                                                </div>
+                                                <h2 className="text-3xl font-extrabold uppercase tracking-tight">System Compiled Successfully</h2>
+                                                <p className="mono text-xs text-[#FF4F00] uppercase font-bold">ORDER ALLOCATION COMMITTED</p>
+                                            </div>
+
+                                            {/* Technical Details Grid Summary */}
+                                            <div className="border border-dashed p-6 space-y-4 rounded-lg bg-black/5">
+                                                <div className="flex justify-between items-center text-xs border-b pb-2">
+                                                    <span className="mono opacity-60">TRANSACTION INDEX:</span>
+                                                    <span className="mono font-bold text-[#FF4F00]">{receiptInfo?.orderNo}</span>
+                                                </div>
+                                                <div className="flex justify-between items-center text-xs border-b pb-2">
+                                                    <span className="mono opacity-60">TRACKING REF:</span>
+                                                    <span className="mono font-bold select-text">{receiptInfo?.tracker}</span>
+                                                </div>
+                                                <div className="flex justify-between items-center text-xs border-b pb-2">
+                                                    <span className="mono opacity-60">COMPILED FOR:</span>
+                                                    <span className="mono font-bold">{receiptInfo?.clientName}</span>
+                                                </div>
+                                                <div className="flex justify-between items-center text-xs border-b pb-2">
+                                                    <span className="mono opacity-60">DELIVERY TERMINAL:</span>
+                                                    <span className="mono font-bold text-right max-w-sm leading-tight">{receiptInfo?.clientAddress}</span>
+                                                </div>
+                                                <div className="flex justify-between items-center text-xs">
+                                                    <span className="mono opacity-60">TIMESTAMP:</span>
+                                                    <span className="mono font-bold">{receiptInfo?.date} // DIGITAL ALLOCATION</span>
+                                                </div>
+                                            </div>
+
+                                            {/* Checklist of compiled clothing models */}
+                                            <div className="space-y-4">
+                                                <h4 className="font-bold text-xs uppercase tracking-widest border-b pb-2">Specimens Acquired</h4>
+                                                <div className="divide-y divide-black/10">
+                                                    {receiptInfo?.items.map((item, idx) => (
+                                                        <div key={idx} className="py-3 flex justify-between items-center">
+                                                            <div className="flex items-center space-x-3">
+                                                                {/*
+                                                                 * FIX #8 — Uses renderProductThumb (real photo) in receipt.
+                                                                 */}
+                                                                <div className="w-10 h-10 border rounded overflow-hidden flex-shrink-0">
+                                                                    {renderProductThumb(item.product)}
+                                                                </div>
+                                                                <div>
+                                                                    <p className="font-bold uppercase text-xs">{item.product.title}</p>
+                                                                    <p className="mono text-[9px] opacity-60">SZ: {SIZE_LABELS_FULL[item.size] ?? item.size} • QTY: {item.quantity}</p>
+                                                                </div>
+                                                            </div>
+                                                            <span className="mono text-xs font-bold">R {(item.product.price * item.quantity).toFixed(2)}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <div className="border-t pt-4 space-y-1">
+                                                    <div className="flex justify-between items-baseline">
+                                                        <span className="mono text-xs opacity-60">VAT Included (15%):</span>
+                                                        <span className="mono text-xs">R {receiptInfo?.vatIncluded?.toFixed(2)}</span>
+                                                    </div>
+                                                    <div className="flex justify-between items-baseline">
+                                                        <span className="mono text-xs font-bold uppercase">Total Charged (VAT Incl.):</span>
+                                                        <span className="mono text-xl font-black text-[#FF4F00]">R {receiptInfo?.totalPaid?.toFixed(2)}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-4 text-center pt-4">
+                                                <p className="text-xs opacity-75 max-w-md mx-auto">
+                                                    An automated build verification report and receipt detailing your design dispatch metrics has been transmitted to <span className="underline select-text font-bold">{receiptInfo?.clientEmail}</span>.
+                                                </p>
+
+                                                <div className="flex justify-center space-x-4">
+                                                    <button
+                                                        onClick={() => setView('shop')}
+                                                        className={`px-8 py-3 uppercase text-xs tracking-wider font-bold ${themeClasses.button}`}
+                                                    >
+                                                        Restart Blueprint Canvas
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                        </div>
+                                    </main>
+                                );
+
+                            default:
+                                return null;
+                        }
+                    })()}
+
+                    {/* ========================================================================
+                       MODAL COMPONENT: SPEC SHEET DRAWER
+                       ========================================================================
+                    */}
+                    {selectedProduct && (
+                        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
+                            <div
+                                className="absolute inset-0"
+                                onClick={() => setSelectedProduct(null)}
+                            ></div>
+                            <div className={`relative w-full max-w-xl ${themeClasses.panel} border-l ${themeClasses.border} h-full overflow-y-auto p-6 md:p-10 flex flex-col justify-between shadow-2xl transition-all duration-300`}>
+
+                                <div>
+                                    <div className="flex justify-between items-center border-b pb-6">
+                                        <div className="mono text-xs opacity-50">PRODUCT SPECIFICATION SHEET</div>
+                                        <button
+                                            onClick={() => setSelectedProduct(null)}
+                                            className="p-1 border rounded-full hover:bg-black/10 transition-colors"
+                                        >
+                                            <Icon name="x" className="w-5 h-5" />
+                                        </button>
+                                    </div>
+
+                                    {/*
+                                     * FIX #8 — Spec sheet now shows the real product photo.
+                                     * ROOT CAUSE: renderBlueprint was the only visual in the modal.
+                                     * The h-72 container now shows the photograph with the blueprint
+                                     * sketch label overlaid at the bottom-left corner.
+                                     */}
+                                    <div className={`my-6 rounded-lg ${themeClasses.borderMuted} h-72 overflow-hidden relative border`}>
+                                        {renderProductImage(selectedProduct, true)}
+                                        <span className="absolute bottom-2 left-3 mono text-[8px] opacity-60 bg-black/40 text-white px-1.5 py-0.5 rounded">
+                                            FIG_01: {selectedProduct.sketchType}
+                                        </span>
+                                    </div>
+
+                                    {/* Copy specifications block */}
+                                    <div className="space-y-4">
+                                        <div className="flex justify-between items-baseline">
+                                            <h2 className="text-3xl font-extrabold uppercase tracking-tight">{selectedProduct.title}</h2>
+                                            <span className="mono text-xl font-bold">R {selectedProduct.price.toFixed(2)}</span>
+                                        </div>
+
+                                        <p className="text-sm opacity-80 leading-relaxed">
+                                            {selectedProduct.desc}
+                                        </p>
+
+                                        {/* Physical dimension details checklist */}
+                                        <div className={`p-4 rounded border ${themeClasses.borderMuted} space-y-2`}>
+                                            <h4 className="mono text-[10px] font-bold uppercase tracking-wider text-[#FF4F00]">Material & Construction Standards</h4>
+                                            <ul className="text-xs space-y-1.5 list-disc pl-4 opacity-80">
+                                                {selectedProduct.details.map((detail, idx) => (
+                                                    <li key={idx}>{detail}</li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Custom size parameter controller and add-to-bag */}
+                                <div className="mt-8 pt-6 border-t space-y-4">
+                                    <div className="space-y-2">
+                                        <div className="flex justify-between text-xs font-mono">
+                                            <span>CHOOSE ARCHITECTURAL FIT / SIZE:</span>
+                                            <span className="text-[#FF4F00] font-bold">REGULAR GRID</span>
+                                        </div>
+                                        <div className="grid grid-cols-4 gap-2">
+                                            {SIZE_LABELS_FULL.map((sizeLabel, idx) => (
+                                                <button
+                                                    key={idx}
+                                                    onClick={() => {
+                                                        addToBag(selectedProduct, idx);
+                                                        setSelectedProduct(null);
+                                                    }}
+                                                    className="py-2 text-xs font-mono border text-center hover:bg-black/10 transition-colors rounded"
+                                                >
+                                                    {sizeLabel}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <button
+                                        onClick={() => {
+                                            addToBag(selectedProduct, 2);
+                                            setSelectedProduct(null);
+                                        }}
+                                        className={`w-full py-4 text-center font-bold uppercase tracking-widest text-sm transition-all ${themeClasses.button}`}
+                                    >
+                                        ADD SPECIMEN TO CARRY BAG
+                                    </button>
+                                </div>
+
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ========================================================================
+                       DEVOTIONAL / COMING SOON MODAL
+                       ========================================================================
+                    */}
+                    {devotionalModal && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
+                            <div className="absolute inset-0" onClick={() => setDevotionalModal(null)}></div>
+                            <div className="relative w-full max-w-lg bg-[#F5F5F3] text-black border-2 border-black p-6 md:p-8 rounded-lg shadow-2xl space-y-6">
+                                <div className="flex justify-between items-start border-b border-black pb-4">
+                                    <div className="flex items-center space-x-2">
+                                        <span className="inline-block p-1.5 bg-[#FF4F00] text-white rounded">
+                                            <Icon name="book-open" className="w-5 h-5 text-white" />
+                                        </span>
+                                        <div>
+                                            <h4 className="mono text-xs font-bold text-[#FF4F00]">DISCIPLE CLUB DEVOTIONAL</h4>
+                                            <p className="mono text-[9px] opacity-60">STANDBY PORTAL // RELEASE MAP</p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={() => setDevotionalModal(null)}
+                                        className="p-1 border border-black rounded-full hover:bg-black/10 transition-colors"
+                                    >
+                                        <Icon name="x" className="w-4 h-4" />
+                                    </button>
+                                </div>
+
+                                <div className="space-y-4">
+                                    <p className="text-base font-medium leading-relaxed font-sans">
+                                        {devotionalModal}
+                                    </p>
+                                    <div className="p-3 bg-[#FF4F00]/5 border border-[#FF4F00]/20 rounded text-[11px] opacity-80 mono">
+                                        Join our ledger to stay updated on future physical translations and active compile sequences.
+                                    </div>
+                                </div>
+
+                                <div className="flex justify-end pt-2 border-t border-black/10">
+                                    <button
+                                        onClick={() => setDevotionalModal(null)}
+                                        className="px-6 py-2 bg-black text-white hover:bg-neutral-800 text-xs font-mono uppercase tracking-widest rounded"
+                                    >
+                                        Continue Exploring
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ========================================================================
+                       SLIDE-OUT PANEL COMPONENT: SHOPPING BAG DRAWER
+                       ========================================================================
+                    */}
+                    {isBagOpen && (
+                        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
+                            <div
+                                className="absolute inset-0"
+                                onClick={() => setIsBagOpen(false)}
+                            ></div>
+                            <div className={`relative w-full max-w-md ${themeClasses.panel} border-l ${themeClasses.border} h-full overflow-y-auto p-6 flex flex-col justify-between shadow-2xl transition-all duration-300`}>
+
+                                <div>
+                                    <div className="flex justify-between items-center border-b pb-4">
+                                        <div className="flex items-center space-x-2">
+                                            <Icon name="shopping-bag" className="w-5 h-5" />
+                                            <span className="font-bold uppercase tracking-wider text-sm">DC CARRY BAG</span>
+                                        </div>
+                                        <button
+                                            onClick={() => setIsBagOpen(false)}
+                                            className="p-1 border rounded-full hover:bg-black/10 transition-colors"
+                                        >
+                                            <Icon name="x" className="w-4 h-4" />
+                                        </button>
+                                    </div>
+
+                                    {/* Dynamic list rendering */}
+                                    {bag.length === 0 ? (
+                                        <div className="py-24 text-center space-y-4">
+                                            <div className="inline-flex p-4 rounded-full border border-dashed opacity-55">
+                                                <Icon name="shopping-bag" className="w-8 h-8" />
+                                            </div>
+                                            <p className="font-bold uppercase text-base">Not even one thing?</p>
+                                            <p className="text-xs opacity-60 max-w-xs mx-auto">That's incredibly sad. Elevate your wardrobe's negative space by adding a functional template piece today.</p>
+                                            <button
+                                                onClick={() => setIsBagOpen(false)}
+                                                className={`mt-4 px-6 py-2 text-xs uppercase tracking-wider border rounded-md font-bold ${themeClasses.button}`}
+                                            >
+                                                Return to shop
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="divide-y divide-black/10 max-h-[60vh] overflow-y-auto pr-2 mt-4">
+                                            {bag.map((item, index) => (
+                                                <div key={`${item.product.id}-${item.size}`} className="py-4 flex space-x-4 items-center justify-between">
+                                                    <div className="flex items-center space-x-3">
+                                                        {/*
+                                                         * FIX #8 — Bag item shows real product photo thumbnail.
+                                                         */}
+                                                        <div className={`w-12 h-12 border ${themeClasses.borderMuted} rounded overflow-hidden flex-shrink-0`}>
+                                                            {renderProductThumb(item.product)}
+                                                        </div>
+                                                        <div>
+                                                            <h4 className="font-bold uppercase text-xs tracking-tight">{item.product.title}</h4>
+                                                            <div className="flex space-x-2 text-[10px] opacity-60 mono mt-0.5">
+                                                                <span>SZ: {SIZE_LABELS_FULL[item.size] ?? item.size}</span>
+                                                                <span>•</span>
+                                                                <span>R {item.product.price.toFixed(2)}</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex items-center space-x-3">
+                                                        <div className="flex items-center border rounded">
+                                                            <button
+                                                                onClick={() => updateQuantity(index, -1)}
+                                                                className="px-2 py-1 text-xs hover:bg-black/10"
+                                                            >-</button>
+                                                            <span className="px-2 text-xs mono font-bold">{item.quantity}</span>
+                                                            <button
+                                                                onClick={() => updateQuantity(index, 1)}
+                                                                className="px-2 py-1 text-xs hover:bg-black/10"
+                                                            >+</button>
+                                                        </div>
+                                                        <span className="mono text-xs font-bold w-16 text-right">
+                                                            R {(item.product.price * item.quantity).toFixed(2)}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Sum calculation parameters */}
+                                {bag.length > 0 && (
+                                    <div className="border-t pt-4 mt-6 space-y-4">
+                                        <div className="space-y-2 text-xs mono">
+                                            <div className="flex justify-between">
+                                                <span className="opacity-60">Layout Pieces Sum:</span>
+                                                <span>{totalItems} items</span>
+                                            </div>
+                                            <div className="flex justify-between">
+                                                <span className="opacity-60">Subtotal (VAT Incl.):</span>
+                                                <span>R {subtotal.toFixed(2)}</span>
+                                            </div>
+                                            <div className="flex justify-between">
+                                                <span className="opacity-60">VAT (15% Incl.):</span>
+                                                <span>R {vatAmount.toFixed(2)}</span>
+                                            </div>
+                                            <div className="flex justify-between">
+                                                <span className="opacity-60">Estimated Shipping (South Africa):</span>
+                                                <span className="text-green-500 font-bold">FREE DELIVERY</span>
+                                            </div>
+                                            <div className="flex justify-between text-sm font-bold border-t pt-2">
+                                                <span>GRAND TOTAL:</span>
+                                                <span>R {subtotal.toFixed(2)}</span>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            onClick={() => {
+                                                setIsBagOpen(false);
+                                                setView('checkout');
+                                            }}
+                                            className={`w-full py-4 text-center font-bold text-xs uppercase tracking-widest rounded transition-all ${themeClasses.button}`}
+                                        >
+                                            PROCEED TO SECURE CHECKOUT
+                                        </button>
+                                    </div>
+                                )}
+
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ========================================================================
+                       NEWSLETTER SUB-LOG REGISTRY
+                       ========================================================================
+                    */}
+                    <section className={`border-t border-b ${themeClasses.border} z-10 transition-colors duration-500 py-12 px-6 bg-black/[0.01]`}>
+                        <div className="max-w-[1600px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                            <div className="lg:col-span-7 space-y-2">
+                                <span className="mono text-[10px] text-[#FF4F00] uppercase font-bold tracking-widest">// BLUEPRINT LEDGER</span>
+                                <h3 className="text-3xl md:text-4xl font-black uppercase tracking-tight">Stay Aligned</h3>
+                                <p className="text-xs opacity-75 max-w-md">
+                                    Join the Disciple Club blueprint ledger. Receive direct transmissions of newly compiled active releases and layout design updates.
+                                </p>
+                            </div>
+                            <div className="lg:col-span-5">
+                                <form onSubmit={handleSubscribeNewsletter} className="flex flex-col sm:flex-row gap-2">
+                                    <input
+                                        type="email"
+                                        required
+                                        value={newsletterEmail}
+                                        onChange={(e) => setNewsletterEmail(e.target.value)}
+                                        placeholder="ENTER_YOUR_EMAIL@DOMAIN.COM"
+                                        className={`flex-grow p-4 border rounded text-xs font-mono outline-none ${themeClasses.input}`}
+                                    />
+                                    <button
+                                        type="submit"
+                                        className={`px-8 py-4 text-xs font-mono uppercase tracking-widest font-bold rounded transition-all ${themeClasses.button}`}
+                                    >
+                                        Subscribe
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* ========================================================================
+                       MODAL COMPONENT: TRANSACTION BUILD LOADER
+                       ========================================================================
+                       FIX #12 — References shared PROCESSING_STEPS constant.
+                    */}
+                    {isProcessing && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md">
+                            <div className="text-center space-y-6 max-w-md p-6">
+                                <div className="relative inline-block">
+                                    <div className="w-16 h-16 border-4 border-dashed border-[#FF4F00] rounded-full animate-spin"></div>
+                                    <div className="absolute inset-0 flex items-center justify-center">
+                                        <span className="mono text-[10px] text-white font-bold">RSA</span>
+                                    </div>
+                                </div>
+                                <div className="space-y-2">
+                                    <h3 className="mono text-xs text-[#FF4F00] font-black tracking-widest uppercase">SYS_LOG: SECURE TRANSACTION PENDING</h3>
+                                    <p className="mono text-white text-sm font-bold animate-pulse">
+                                        {PROCESSING_STEPS[processingStep] ?? PROCESSING_STEPS[0]}
+                                    </p>
+                                    <p className="mono text-[9px] text-neutral-500 select-all">PORT: 443 // SECURE GATEWAY // RSA</p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Custom animated floating terminal console notification triggers */}
+                    {toastMessage && (
+                        <div className="fixed bottom-6 right-6 z-50 animate-bounce max-w-sm p-4 bg-black text-white shadow-2xl rounded border border-neutral-700 font-mono text-xs flex items-center space-x-3 transition-all duration-300">
+                            <div className="p-1 bg-[#FF4F00] text-white rounded-full">
+                                <Icon name="check" className="w-4 h-4" />
+                            </div>
+                            <div>
+                                <p className="font-bold uppercase tracking-wider text-[10px] text-[#FF4F00]">DISCIPLE CLUB LOGISTICS</p>
+                                <p className="opacity-90">{toastMessage}</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ========================================================================
+                       FOOTER COMPONENT
+                       ========================================================================
+                    */}
+                    <footer className={`border-t ${themeClasses.border} mt-12 py-12 px-6 bg-black/5 z-10 transition-colors duration-500`}>
+                        <div className="max-w-[1600px] mx-auto grid grid-cols-1 md:grid-cols-3 gap-8 text-xs">
+
+                            {/* Studio details */}
+                            <div className="space-y-3">
+                                <h5 className="font-bold uppercase tracking-widest">ABOUT DISCIPLE CLUB</h5>
+                                <p className="opacity-75 leading-relaxed">
+                                    Disciple Club is our premier South African high-contrast design studio and apparel capsule. We design systems for web architects, typeface experts, terminal runtimes, and layout perfectionists.
+                                </p>
+                                <p className="mono text-[10px] opacity-50">
+                                    All Rights Reserved © 2026 Disciple Club. Manufactured in South Africa.
+                                </p>
+                            </div>
+
+                            {/* Dispatch standards policy metrics */}
+                            <div className="space-y-2">
+                                <h5 className="font-bold uppercase tracking-widest">SHIPPING & COMPILING STANDARDS</h5>
+                                <ul className="space-y-1 opacity-75">
+                                    <li>• Orders compiled within 1-2 local system cycles.</li>
+                                    <li>• Free delivery across all South African provinces.</li>
+                                    <li>• Standard 30-day manual inspection and grid validation guarantee.</li>
+                                    <li>• System logs: <span className="underline select-text text-[#FF4F00]">join@disciple.club</span></li>
+                                </ul>
+                            </div>
+
+                            {/* Social matrix portals */}
+                            <div className="flex flex-col justify-between space-y-4">
+                                <div className="space-y-1">
+                                    <h5 className="font-bold uppercase tracking-widest">DIGITAL HQ</h5>
+                                    <p className="opacity-75">Cape Town / Johannesburg, South Africa.</p>
+                                </div>
+
+                                <div className="flex space-x-4">
+                                    <a href="#" className="underline hover:text-[#FF4F00] transition-colors">Dribbble</a>
+                                    <a href="#" className="underline hover:text-[#FF4F00] transition-colors">Instagram</a>
+                                    <a href="#" className="underline hover:text-[#FF4F00] transition-colors">LinkedIn</a>
+                                    <a href="#" className="underline hover:text-[#FF4F00] transition-colors">Twitter (X)</a>
+                                </div>
+                            </div>
+
+                        </div>
+                    </footer>
+
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
